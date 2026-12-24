@@ -38,7 +38,7 @@ from common import (
     require_env,
 )
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 VN_TZ = timezone(timedelta(hours=7))
 
 PILLARS: Dict[str, Dict[str, Any]] = {
