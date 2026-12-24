@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Send the latest draft (slide-*.png album + caption.md) to Telegram for approval.
+"""Send a NEW draft (slide-*.png album + caption.md) to Telegram for approval.
 
-Saves pending post metadata into pending_post.json for publish_to_facebook.py.
+Refuses to re-send any post folder already recorded in sent_history.json
+(unless --force is explicitly passed), and saves pending_post.json for
+publish_to_facebook.py.
 """
 
 from __future__ import annotations
@@ -22,9 +24,12 @@ from common import (
     PENDING_STATE_FILE,
     PROJECT_ROOT,
     extract_publishable_caption,
+    find_latest_unsent_post_dir,
     get_latest_telegram_update_id,
     load_env_file,
     load_pending_state,
+    load_sent_history,
+    record_sent_post,
     require_env,
     resolve_post_dir,
     save_pending_state,
@@ -94,47 +99,62 @@ def send_caption_messages(token: str, chat_id: str, caption: str, post_rel: str,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Gửi bài nháp mới nhất về Telegram để duyệt.")
+    parser = argparse.ArgumentParser(description="Chỉ gửi bài MỚI chưa từng gửi về Telegram để duyệt.")
     parser.add_argument(
         "--post-dir",
-        help="Đường dẫn thư mục bài đăng (mặc định: lấy thư mục mới nhất trong bai-dang/).",
+        help="Đường dẫn thư mục bài vừa tạo (mặc định: tìm bài mới nhất CHƯA có trong sent_history.json).",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Chỉ kiểm tra ảnh, caption và in thông tin — không gửi Telegram, không ghi pending_post.json.",
+        help="Chỉ kiểm tra ảnh, caption và lịch sử gửi — không gửi Telegram, không ghi file trạng thái.",
     )
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Bỏ qua kiểm tra trùng với bài đang chờ duyệt trong pending_post.json.",
+        help="Bắt buộc gửi lại kể cả khi bài đã có trong sent_history.json hoặc đang chờ duyệt.",
     )
     args = parser.parse_args()
 
     load_env_file()
-    post_dir = resolve_post_dir(args.post_dir)
-    slides = sort_slides(post_dir)
-    caption_path = post_dir / "caption.md"
-    caption = extract_publishable_caption(caption_path)
-    post_rel = str(post_dir.relative_to(PROJECT_ROOT))
-
     existing_state = load_pending_state()
+    history = load_sent_history()
+    already_sent = set(history.get("sent_posts", []))
+
+    if args.post_dir:
+        post_dir = resolve_post_dir(args.post_dir)
+        post_rel = str(post_dir.relative_to(PROJECT_ROOT))
+        if not args.force and post_rel in already_sent:
+            print(f"Bỏ qua: bài {post_rel} đã nằm trong lịch sử sent_history.json. Dùng --force nếu muốn gửi lại.")
+            return 0
+    else:
+        found = find_latest_unsent_post_dir()
+        if found is None:
+            print("Không có bài mới nào chưa gửi trong bai-dang/ (đã bỏ qua các bài nằm trong sent_history.json).")
+            return 0
+        post_dir = found
+        post_rel = str(post_dir.relative_to(PROJECT_ROOT))
+
     if (
         not args.force
         and existing_state.get("status") == "pending"
         and existing_state.get("post_dir") == post_rel
     ):
-        print(f"Bài {post_rel} đã được gửi chờ duyệt trước đó. Dùng --force nếu muốn gửi lại.")
+        print(f"Bài {post_rel} đang ở trạng thái chờ duyệt trong pending_post.json. Dùng --force nếu muốn gửi lại.")
         return 0
 
-    print(f"Thư mục bài: {post_rel}")
+    slides = sort_slides(post_dir)
+    caption_path = post_dir / "caption.md"
+    caption = extract_publishable_caption(caption_path)
+
+    print(f"Thư mục bài mới: {post_rel}")
     print(f"Thứ tự ảnh ({len(slides)} trang): {[p.name for p in slides]}")
     print(f"Độ dài caption sẽ đăng: {len(caption)} ký tự")
 
     if args.dry_run:
         print("\n--- XEM TRƯỚC CAPTION (DRY RUN) ---")
         print(caption)
-        print("--- HẾT DRY RUN (không gửi Telegram, không cập nhật pending_post.json) ---")
+        print("--- HẾT DRY RUN (không gửi Telegram, không cập nhật pending_post.json / sent_history.json) ---")
         return 0
 
     env = require_env("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
@@ -167,9 +187,10 @@ def main() -> int:
         "last_published": existing_state.get("last_published"),
     }
     save_pending_state(new_state, PENDING_STATE_FILE)
+    record_sent_post(post_rel, reason="sent_to_telegram", timestamp=sent_at)
 
     print(f"Đã gửi thành công {len(slides)} ảnh + caption về Telegram.")
-    print(f"Đã lưu trạng thái chờ duyệt vào {PENDING_STATE_FILE.relative_to(PROJECT_ROOT)}")
+    print(f"Đã cập nhật {PENDING_STATE_FILE.relative_to(PROJECT_ROOT)} và sent_history.json.")
     return 0
 
 

@@ -1,0 +1,910 @@
+#!/usr/bin/env python3
+"""Generate a brand-aligned daily post (caption.md + slide-*.png) via Gemini API.
+
+Designed to run headlessly on GitHub Actions (ubuntu-latest) using GEMINI_API_KEY
+and Pillow, while honoring brand-guide.md and so-tay-bai-dang-fanpage/SKILL.md:
+- Scans existing posts in bai-dang/ (and ban-nhap/) to prevent duplicate topics.
+- Rotates across 4 content pillars matching target weights:
+  Q&A (35%), RV (30%), KN (25%), TT (10%).
+- Generates realistic, non-PR, local-voice Vietnamese copy (minimal emoji,
+  zero fabricated phone numbers/addresses/prices/Maps links).
+- Renders up to 6 crisp 1080x1350 carousel slides in the brand palette
+  (#248758, #1F648B, #FFFFFF) with concise text and Logo-du-lich-quang-binh.png.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import re
+import sys
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from common import (
+    DRAFTS_DIR,
+    POSTS_DIR,
+    PROJECT_ROOT,
+    http_json,
+    load_env_file,
+    require_env,
+)
+
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+VN_TZ = timezone(timedelta(hours=7))
+
+PILLARS: Dict[str, Dict[str, Any]] = {
+    "Q&A": {
+        "name": "Hỏi đáp cộng đồng",
+        "badge": "HỎI ĐÁP CỘNG ĐỒNG",
+        "weight": 0.35,
+        "goal": 'Kéo bình luận, giữ chất "Khách hỏi, khách đáp"',
+        "structure": "Mở bằng 1 câu hỏi thật/gần gũi từ khách -> Khơi gợi 2-3 góc nhìn khách quan -> Hỏi ngược lại Cả nhà (lựa chọn A/B/C).",
+    },
+    "RV": {
+        "name": "Review / Gợi ý địa điểm",
+        "badge": "GỢI Ý THỰC TẾ",
+        "weight": 0.30,
+        "goal": "Xây uy tín bản địa, giúp khách chọn đúng nơi theo gu",
+        "structure": "Nêu nhu cầu cụ thể (gia đình, tự túc lái xe, nhóm bạn...) -> Gợi ý 2-3 lựa chọn/kiểu khu vực kèm ưu và nhược thật -> Lưu ý chi phí/đậu xe/thời điểm.",
+    },
+    "KN": {
+        "name": "Kinh nghiệm & Lịch trình",
+        "badge": "KINH NGHIỆM THỰC TẾ",
+        "weight": 0.25,
+        "goal": "Tạo giá trị lưu bài (Save/Share)",
+        "structure": "Vấn đề hay gặp -> 3-5 mẹo thực chiến ngắn gọn -> Nên làm gì & nên bỏ gì.",
+    },
+    "TT": {
+        "name": "Tương tác / Tin nhanh",
+        "badge": "GÓC NHÌN HÔM NAY",
+        "weight": 0.10,
+        "goal": "Hâm nóng tương tác tự nhiên theo ngày/mùa",
+        "structure": "Gợi không khí mùa/cuối tuần ở Quảng Bình thật ngắn gọn -> Chia sẻ 1 góc chill/lưu ý nhỏ -> Kêu gọi Cả nhà điểm danh/bình luận.",
+    },
+}
+
+# Brand palette matching Logo-du-lich-quang-binh.png
+COLOR_GREEN = (36, 135, 88)       # #248758
+COLOR_BLUE = (31, 100, 139)       # #1F648B
+COLOR_DARK = (16, 48, 66)         # deep slate-blue for headings
+COLOR_TEXT = (40, 56, 66)         # clean readable body
+COLOR_MUTED = (95, 115, 125)
+COLOR_BG_LIGHT = (244, 248, 246)  # #F4F8F6
+COLOR_WHITE = (255, 255, 255)
+COLOR_GOLD = (226, 179, 90)       # #E2B35A
+COLOR_CORAL = (181, 56, 59)       # #B5383B
+COLOR_GREEN_SOFT = (232, 246, 239)
+COLOR_BLUE_SOFT = (231, 242, 249)
+COLOR_CORAL_SOFT = (251, 236, 236)
+COLOR_GOLD_SOFT = (253, 247, 231)
+
+SLIDE_W = 1080
+SLIDE_H = 1350
+
+
+def slugify_vi(text: str) -> str:
+    """Convert Vietnamese text to a clean lowercase ASCII kebab-case slug."""
+    normalized = text.replace("đ", "d").replace("Đ", "D")
+    normalized = unicodedata.normalize("NFKD", normalized)
+    ascii_str = normalized.encode("ascii", "ignore").decode("ascii").lower()
+    ascii_str = re.sub(r"[^a-z0-9]+", "-", ascii_str).strip("-")
+    parts = [p for p in ascii_str.split("-") if p]
+    return "-".join(parts[:8]) or "bai-viet-quang-binh"
+
+
+def collect_existing_posts() -> List[Dict[str, str]]:
+    """Collect metadata of all existing posts in bai-dang/ and ban-nhap/."""
+    records: List[Dict[str, str]] = []
+    for root in (POSTS_DIR, DRAFTS_DIR):
+        if not root.is_dir():
+            continue
+        for child in sorted(root.iterdir()):
+            if not child.is_dir():
+                continue
+            caption_file = child / "caption.md"
+            title = ""
+            pillar = ""
+            if caption_file.is_file():
+                content = caption_file.read_text(encoding="utf-8", errors="replace")
+                m_pillar = re.search(r"Mã tuyến:\**\s*`?(Q&A|RV|KN|TT)`?", content)
+                if m_pillar:
+                    pillar = m_pillar.group(1)
+                m_title = re.search(r"^##\s+Tiêu đề.*?\n+\s*(.+)$", content, flags=re.MULTILINE)
+                if m_title:
+                    title = m_title.group(1).strip()
+                if not title:
+                    m_h1 = re.search(r"^#\s+(.+)$", content, flags=re.MULTILINE)
+                    if m_h1:
+                        title = m_h1.group(1).strip()
+            records.append(
+                {
+                    "folder": f"{root.name}/{child.name}",
+                    "slug": child.name,
+                    "title": title,
+                    "pillar": pillar,
+                }
+            )
+    return records
+
+
+def choose_pillar(existing: List[Dict[str, str]], forced: Optional[str] = None) -> str:
+    """Choose 1 of 4 pillars using deficit-aware weighted rotation."""
+    if forced:
+        if forced not in PILLARS:
+            raise ValueError(f"Mã tuyến không hợp lệ: {forced}. Chỉ chấp nhận: {list(PILLARS)}")
+        return forced
+
+    counts = {code: 0 for code in PILLARS}
+    total = 0
+    for rec in existing:
+        p = rec.get("pillar", "")
+        if p in counts:
+            counts[p] += 1
+            total += 1
+
+    # Blend target weight with current deficit so long-run ratios stay close to 35/30/25/10.
+    scores: Dict[str, float] = {}
+    for code, meta in PILLARS.items():
+        target = float(meta["weight"])
+        actual = (counts[code] / total) if total > 0 else 0.0
+        deficit = max(0.0, target - actual)
+        scores[code] = max(0.02, target + deficit * 2.0)
+
+    codes = list(scores.keys())
+    weights = [scores[c] for c in codes]
+    return random.choices(codes, weights=weights, k=1)[0]
+
+
+def read_optional_excerpt(path: Path, max_chars: int = 2400) -> str:
+    if not path.is_file():
+        return ""
+    text = path.read_text(encoding="utf-8", errors="replace").strip()
+    return text[:max_chars]
+
+
+def build_prompt(today_vn: datetime, pillar: str, existing: List[Dict[str, str]]) -> str:
+    meta = PILLARS[pillar]
+    existing_lines = "\n".join(
+        f"- {r['slug']} | Tuyến: {r['pillar'] or '?'} | Tiêu đề: {r['title'] or '(chưa rõ)'}"
+        for r in existing
+    ) or "- (Chưa có bài cũ nào)"
+
+    sample_1 = read_optional_excerpt(PROJECT_ROOT / "bai-dang-fanpage-1.txt", 1800)
+    brand_guide = read_optional_excerpt(PROJECT_ROOT / "brand-guide.md", 3200)
+    date_label = today_vn.strftime("%d/%m/%Y")
+    month = today_vn.month
+
+    if month in (11, 12, 1, 2):
+        season_hint = "mùa lạnh / cuối năm (trời se lạnh, gió Đông Bắc, không hợp tắm biển sáng sớm, hợp ăn nóng, tham quan hang động, cafe ấm, dạo phố)"
+    elif month in (3, 4, 5):
+        season_hint = "mùa đẹp nắng dịu đầu hè (hợp biển Nhật Lệ, Bảo Ninh, đồi cát, Phong Nha, tránh nắng trưa gắt)"
+    elif month in (6, 7, 8):
+        season_hint = "mùa hè nắng gió Lào đặc trưng (nắng gắt giữa trưa, rất hợp tắm biển sáng sớm/chiều muộn, suối Moọc/sông Chày, đồ mát giải nhiệt)"
+    else:
+        season_hint = "mùa thu giao mùa mưa miền Trung (nhắc kiểm tra dự báo thời tiết/mưa trước khi đi hang động hay ra biển)"
+
+    return f"""Bạn là biên tập viên bản địa của Fanpage **Du Lịch Quảng Bình** (Slogan: "Khách hỏi, khách đáp. Nói không với quảng cáo, PR.").
+
+Hôm nay là ngày **{date_label}** (tháng {month}, gợi ý bối cảnh thời tiết theo mùa: {season_hint}).
+Tuyến nội dung được giao hôm nay: **`{pillar}` — {meta['name']}** (mục tiêu: {meta['goal']}).
+Cấu trúc tuyến bắt buộc: {meta['structure']}
+
+### TÀI LIỆU THƯƠNG HIỆU TÓM TẮT
+{brand_guide}
+
+### BÀI MẪU ĐÚNG GIỌNG VĂN CỦA CHỦ KÊNH (học nhịp câu, không chép lại nội dung)
+{sample_1}
+
+### CÁC BÀI ĐÃ CÓ (TUYỆT ĐỐI KHÔNG TRÙNG CHỦ ĐỀ HOẶC GÓC NHÌN)
+{existing_lines}
+
+### LUẬT BẮT BUỘC (VI PHẠM LÀ HỎNG)
+1. **Không đoán mò, không bịa dữ kiện:** TUYỆT ĐỐI KHÔNG tự bịa số điện thoại, số nhà cụ thể nếu không chắc chắn 100%, không bịa link Google Maps, không bịa giá vé chính xác theo đồng, không bịa giờ mở cửa chi tiết hay tên sự kiện có ngày giờ cụ thể chưa kiểm chứng. Với tuyến `RV`, hãy tập trung review **khu vực / trải nghiệm / loại món / loại lưu trú ven biển / khung giờ / chỗ đậu xe / ưu-nhược** hoặc những địa danh du lịch nổi tiếng đã xác thực của Quảng Bình (biển Nhật Lệ, Bảo Ninh, đồi cát Quang Phú, bãi đá Nhảy, cầu Nhật Lệ, Quảng Bình Quan, thành cổ Đồng Hới, nhà thờ Tam Tòa cũ/mới, động Phong Nha, động Thiên Đường, suối nước Moọc, sông Chày – hang Tối, điện gió B&T Lệ Thủy, chợ Đồng Hới...).
+2. **Giọng văn & xưng hô:** Xưng `mình` – gọi người đọc `Cả nhà`. Ngắn gọn, đi thẳng vấn đề theo khung *Vấn đề → Giải pháp → Nên chọn → Bỏ gì*. Có cả ưu và nhược thật thà. Không mùi PR, không sáo rỗng, **KHÔNG dùng emoji** (0 emoji càng tốt).
+3. **Title:** Có thể giật tít nhẹ nhưng chỉ ở `title`, nêu thẳng vấn đề.
+4. **An toàn pháp lý & đạo đức:** Không hạ bệ, không so sánh cạnh tranh không lành mạnh, không cáo buộc "chặt chém / lừa đảo" đối với bất kỳ quán hay cá nhân/tập thể cụ thể nào. Nếu chủ đề nhạy cảm/tiêu cực ảnh hưởng cá nhân hoặc tập thể, đặt `"safety_flag": true`.
+5. **Đối tượng trọng tâm:** Tự túc lái xe, gia đình, nhóm bạn; 18–45 tuổi; Hà Tĩnh trở ra miền Bắc; chi tiêu trung bình. Ưu tiên giải quyết 3 nỗi lo: **chỗ ăn ngon**, **chỗ nghỉ ven biển**, **chỗ đẹp chụp hình**.
+6. **RÚT GỌN TEXT TRÊN SLIDE:** Bộ ảnh lướt gồm **5 hoặc 6 slide** (tối đa 6). Mỗi slide chỉ giữ ý chính/từ khóa cực gọn để người xem lướt nhanh trên điện thoại:
+   - `heading`: tối đa 9 từ
+   - `bullets`: 2–4 ý, mỗi ý tối đa 13 từ
+   - `note`: tối đa 14 từ (hoặc chuỗi rỗng)
+   - Giải thích chi tiết đẩy hết xuống `caption`.
+
+### ĐỊNH DẠNG JSON ĐẦU RA (TRẢ VỀ ĐÚNG JSON THUẦN, KHÔNG BỌC MARKDOWN)
+{{
+  "pillar": "{pillar}",
+  "slug": "chu-de-ngan-gon-khong-dau",
+  "title": "TIÊU ĐỀ IN HOA ĐI THẲNG VÀO VẤN ĐỀ",
+  "caption": "Toàn văn caption Facebook (mở đầu bằng title, ngắt đoạn thoáng, kết bằng câu hỏi mở A/B/C, cuối cùng là 5-7 hashtag CamelCase không dấu phù hợp nội dung).",
+  "safety_flag": false,
+  "safety_reason": "",
+  "verify_notes": [
+    "Điểm 1 chủ kênh nên rà lại trước khi đăng",
+    "Điểm 2 chủ kênh nên rà lại trước khi đăng"
+  ],
+  "slides": [
+    {{
+      "type": "cover",
+      "tag": "TAG NGẮN",
+      "heading": "TIÊU ĐỀ BÌA GỌN",
+      "subtitle": "1 câu phụ thật ngắn (tối đa 16 từ)",
+      "bullets": [],
+      "note": ""
+    }},
+    {{
+      "type": "point",
+      "tag": "PHẦN 1",
+      "heading": "Ý chính ngắn gọn",
+      "subtitle": "",
+      "bullets": ["Ý ngắn 1", "Ý ngắn 2", "Ý ngắn 3"],
+      "note": "Lưu ý nhỏ nếu cần"
+    }},
+    {{
+      "type": "compare",
+      "tag": "SO SÁNH NHANH",
+      "heading": "Nên chọn gì, nên bỏ gì?",
+      "subtitle": "",
+      "left_title": "NÊN CHỌN",
+      "left_items": ["Ý gọn 1", "Ý gọn 2"],
+      "right_title": "NÊN BỎ / TRÁNH",
+      "right_items": ["Ý gọn 1", "Ý gọn 2"],
+      "note": ""
+    }},
+    {{
+      "type": "closing",
+      "tag": "ĐẾN LƯỢT CẢ NHÀ",
+      "heading": "Câu hỏi ngắn kéo bình luận?",
+      "subtitle": "",
+      "options": [
+        {{"key": "A", "label": "Phương án A ngắn", "desc": "Mô tả 4-7 từ"}},
+        {{"key": "B", "label": "Phương án B ngắn", "desc": "Mô tả 4-7 từ"}},
+        {{"key": "C", "label": "Phương án C ngắn", "desc": "Mô tả 4-7 từ"}}
+      ],
+      "note": "Chia sẻ thêm góc nhìn của bạn bên dưới nhé."
+    }}
+  ]
+}}
+
+Đảm bảo `slides` có đúng **5 hoặc 6 phần tử**: bắt đầu bằng `type: "cover"`, kết thúc bằng `type: "closing"`, ở giữa là 3 hoặc 4 slide `point` / `compare`."""
+
+
+def call_gemini_json(api_key: str, model: str, prompt: str) -> Dict[str, Any]:
+    """Call Gemini generateContent REST API and parse structured JSON output."""
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        f"?key={api_key}"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.7,
+            "responseMimeType": "application/json",
+        },
+    }
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    res = http_json(
+        url,
+        method="POST",
+        data=body,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        timeout=90,
+        redact_secrets=[api_key],
+    )
+    candidates = res.get("candidates") or []
+    if not candidates:
+        raise RuntimeError(f"Gemini API không trả về candidates: {res}")
+
+    parts = candidates[0].get("content", {}).get("parts") or []
+    raw_text = "".join(str(p.get("text", "")) for p in parts).strip()
+    if raw_text.startswith("```"):
+        raw_text = re.sub(r"^```(?:json)?\s*", "", raw_text)
+        raw_text = re.sub(r"\s*```$", "", raw_text)
+
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Không parse được JSON từ Gemini: {exc}\nRaw: {raw_text[:500]}") from exc
+
+    for key in ("title", "caption", "slides"):
+        if not data.get(key):
+            raise RuntimeError(f"JSON từ Gemini thiếu trường bắt buộc '{key}'.")
+    if not isinstance(data["slides"], list) or len(data["slides"]) == 0:
+        raise RuntimeError("JSON từ Gemini có 'slides' không hợp lệ.")
+    data["slides"] = data["slides"][:6]
+    return data
+
+
+def _find_font_file(weight: str) -> Optional[str]:
+    """Locate a Vietnamese-capable clean sans-serif TTF/OTF font on Linux or macOS."""
+    search_dirs = [
+        PROJECT_ROOT / "scripts" / "fonts",
+        Path("/usr/share/fonts"),
+        Path("/usr/local/share/fonts"),
+        Path.home() / "Library" / "Fonts",
+        Path("/Library/Fonts"),
+    ]
+    if weight == "black":
+        patterns = [
+            "BeVietnamPro-ExtraBold",
+            "Montserrat-ExtraBold",
+            "Montserrat-Black",
+            "SVN-Poppins-Black",
+            "SVN-Poppins-ExtraBold",
+            "SVN-Poppins-Bold",
+            "Roboto-Black",
+            "Roboto-Bold",
+            "NotoSans-Bold",
+            "DejaVuSans-Bold",
+        ]
+    elif weight == "bold":
+        patterns = [
+            "BeVietnamPro-Bold",
+            "Montserrat-Bold",
+            "SVN-Poppins-Bold",
+            "Roboto-Bold",
+            "NotoSans-Bold",
+            "LiberationSans-Bold",
+            "DejaVuSans-Bold",
+        ]
+    elif weight == "semibold":
+        patterns = [
+            "BeVietnamPro-SemiBold",
+            "Montserrat-SemiBold",
+            "SVN-Poppins-SemiBold",
+            "BeVietnamPro-Medium",
+            "Roboto-Medium",
+            "NotoSans-Bold",
+            "DejaVuSans-Bold",
+        ]
+    else:
+        patterns = [
+            "BeVietnamPro-Regular",
+            "Montserrat-Regular",
+            "SVN-Poppins-Regular",
+            "BeVietnamPro-Medium",
+            "Roboto-Regular",
+            "NotoSans-Regular",
+            "LiberationSans-Regular",
+            "DejaVuSans",
+        ]
+
+    available: List[Path] = []
+    for base in search_dirs:
+        if base.is_dir():
+            for ext in ("*.ttf", "*.otf"):
+                available.extend(base.rglob(ext))
+
+    lower_map = [(p.stem.lower(), p) for p in available]
+    for pat in patterns:
+        pat_l = pat.lower()
+        for stem, path in lower_map:
+            if stem == pat_l:
+                return str(path)
+        for stem, path in lower_map:
+            if pat_l in stem:
+                return str(path)
+
+    # Fallback: pick any Noto/DejaVu/Roboto TTF
+    for stem, path in lower_map:
+        if any(k in stem for k in ("notosans", "bevietnam", "poppins", "dejavusans", "roboto")):
+            return str(path)
+    return None
+
+
+def render_slides(post_data: Dict[str, Any], out_dir: Path, pillar: str, date_label: str) -> Tuple[List[Path], str]:
+    """Render up to 6 clean 1080x1350 brand carousel PNG slides using Pillow."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+    regular_path = _find_font_file("regular")
+    semibold_path = _find_font_file("semibold") or regular_path
+    bold_path = _find_font_file("bold") or semibold_path
+    black_path = _find_font_file("black") or bold_path
+
+    if not regular_path:
+        raise RuntimeError(
+            "Không tìm thấy font tiếng Việt (BeVietnamPro / Montserrat / SVN-Poppins / NotoSans / DejaVuSans). "
+            "Hãy cài fonts-noto-core hoặc đặt font TTF vào scripts/fonts/."
+        )
+
+    used_font_label = Path(bold_path).stem if bold_path else Path(regular_path).stem
+
+    def fnt(path: str, size: int) -> Any:
+        return ImageFont.truetype(path, size)
+
+    def wrap_text(draw: Any, text: str, font: Any, max_width: int) -> List[str]:
+        words = text.split()
+        if not words:
+            return []
+        lines: List[str] = []
+        current = words[0]
+        for w in words[1:]:
+            trial = f"{current} {w}"
+            bbox = draw.textbbox((0, 0), trial, font=font)
+            if (bbox[2] - bbox[0]) <= max_width:
+                current = trial
+            else:
+                lines.append(current)
+                current = w
+        lines.append(current)
+        return lines
+
+    def line_height(font: Any, mult: float = 1.32) -> int:
+        bbox = font.getbbox("AgẮặƯư")
+        return int((bbox[3] - bbox[1]) * mult)
+
+    def draw_gradient(c1: Tuple[int, int, int], c2: Tuple[int, int, int]) -> Any:
+        base = Image.new("RGBA", (SLIDE_W, SLIDE_H), (*c1, 255))
+        draw = ImageDraw.Draw(base)
+        for y in range(SLIDE_H):
+            t = y / float(SLIDE_H - 1)
+            r = int(c1[0] + (c2[0] - c1[0]) * t)
+            g = int(c1[1] + (c2[1] - c1[1]) * t)
+            b = int(c1[2] + (c2[2] - c1[2]) * t)
+            draw.line([(0, y), (SLIDE_W, y)], fill=(r, g, b, 255))
+        # Subtle decorative translucent circles evoking coastal waves
+        overlay = Image.new("RGBA", (SLIDE_W, SLIDE_H), (0, 0, 0, 0))
+        od = ImageDraw.Draw(overlay)
+        od.ellipse((680, -220, 1320, 420), fill=(255, 255, 255, 22))
+        od.ellipse((-240, 880, 480, 1600), fill=(255, 255, 255, 18))
+        od.ellipse((540, 960, 1280, 1700), fill=(226, 179, 90, 26))
+        return Image.alpha_composite(base, overlay)
+
+    def load_logo_chip(size: int = 72) -> Optional[Any]:
+        logo_path = PROJECT_ROOT / "Logo-du-lich-quang-binh.png"
+        if not logo_path.is_file():
+            return None
+        logo = Image.open(logo_path).convert("RGBA")
+        chip = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(chip)
+        cd.rounded_rectangle((0, 0, size - 1, size - 1), radius=16, fill=(255, 255, 255, 255))
+        inner = int(size * 0.84)
+        logo.thumbnail((inner, inner), Image.Resampling.LANCZOS)
+        ox = (size - logo.width) // 2
+        oy = (size - logo.height) // 2
+        chip.alpha_composite(logo, (ox, oy))
+        return chip
+
+    def draw_shadow_card(canvas: Any, box: Tuple[int, int, int, int], radius: int = 28, fill: Tuple[int, int, int] = COLOR_WHITE, border: Optional[Tuple[int, int, int]] = None, border_w: int = 2) -> None:
+        x1, y1, x2, y2 = box
+        shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shadow)
+        sd.rounded_rectangle((x1, y1 + 8, x2, y2 + 8), radius=radius, fill=(16, 48, 66, 20))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(12))
+        canvas.alpha_composite(shadow)
+        d = ImageDraw.Draw(canvas)
+        d.rounded_rectangle(box, radius=radius, fill=(*fill, 255), outline=(*border, 255) if border else None, width=border_w if border else 0)
+
+    def draw_pill(d: Any, xy: Tuple[int, int], text: str, font: Any, bg: Tuple[int, int, int, int], fg: Tuple[int, int, int], pad_x: int = 22, pad_y: int = 10) -> int:
+        x, y = xy
+        bb = d.textbbox((0, 0), text, font=font)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        pw, ph = tw + pad_x * 2, th + pad_y * 2
+        d.rounded_rectangle((x, y, x + pw, y + ph), radius=ph // 2, fill=bg)
+        d.text((x + pad_x - bb[0], y + pad_y - bb[1]), text, font=font, fill=fg)
+        return pw
+
+    def draw_header_light(canvas: Any, tag_text: str) -> None:
+        d = ImageDraw.Draw(canvas)
+        # Thin brand accent bar at top
+        for x in range(SLIDE_W):
+            t = x / float(SLIDE_W - 1)
+            col = (
+                int(COLOR_GREEN[0] + (COLOR_BLUE[0] - COLOR_GREEN[0]) * t),
+                int(COLOR_GREEN[1] + (COLOR_BLUE[1] - COLOR_GREEN[1]) * t),
+                int(COLOR_GREEN[2] + (COLOR_BLUE[2] - COLOR_GREEN[2]) * t),
+                255,
+            )
+            d.line([(x, 0), (x, 10)], fill=col)
+
+        logo = load_logo_chip(68)
+        if logo:
+            canvas.alpha_composite(logo, (64, 48))
+        d.text((150, 54), "DU LỊCH QUẢNG BÌNH", font=fnt(bold_path, 25), fill=COLOR_GREEN)
+        d.text((150, 86), "GÓC NHÌN NGƯỜI BẢN ĐỊA", font=fnt(semibold_path, 17), fill=COLOR_BLUE)
+
+        pill_font = fnt(bold_path, 19)
+        bb = d.textbbox((0, 0), tag_text, font=pill_font)
+        pw = (bb[2] - bb[0]) + 44
+        draw_pill(d, (SLIDE_W - 64 - pw, 58), tag_text, pill_font, (*COLOR_GREEN_SOFT, 255), COLOR_GREEN, pad_x=22, pad_y=12)
+
+    def draw_footer_light(canvas: Any, idx: int, total: int) -> None:
+        d = ImageDraw.Draw(canvas)
+        d.line([(64, SLIDE_H - 96), (SLIDE_W - 64, SLIDE_H - 96)], fill=(215, 226, 222, 255), width=2)
+        d.text((64, SLIDE_H - 68), "Khách hỏi, khách đáp. Nói không với quảng cáo, PR.", font=fnt(regular_path, 20), fill=COLOR_MUTED)
+
+        # Progress dots + badge
+        badge_txt = f"{idx}/{total}"
+        bf = fnt(bold_path, 20)
+        bb = d.textbbox((0, 0), badge_txt, font=bf)
+        bw = (bb[2] - bb[0]) + 36
+        bx = SLIDE_W - 64 - bw
+        draw_pill(d, (bx, SLIDE_H - 76), badge_txt, bf, (*COLOR_BLUE, 255), COLOR_WHITE, pad_x=18, pad_y=9)
+
+        dot_x = bx - 26
+        for i in range(total, 0, -1):
+            if i == idx:
+                d.rounded_rectangle((dot_x - 28, SLIDE_H - 61, dot_x, SLIDE_H - 49), radius=6, fill=(*COLOR_GREEN, 255))
+                dot_x -= 40
+            else:
+                d.ellipse((dot_x - 12, SLIDE_H - 61, dot_x, SLIDE_H - 49), fill=(204, 218, 213, 255))
+                dot_x -= 24
+
+    def draw_brand_footer_dark(canvas: Any, cta_text: str) -> None:
+        d = ImageDraw.Draw(canvas)
+        d.line([(64, SLIDE_H - 124), (SLIDE_W - 64, SLIDE_H - 124)], fill=(255, 255, 255, 65), width=2)
+        logo = load_logo_chip(68)
+        if logo:
+            canvas.alpha_composite(logo, (64, SLIDE_H - 98))
+        d.text((150, SLIDE_H - 93), "DU LỊCH QUẢNG BÌNH", font=fnt(bold_path, 24), fill=COLOR_WHITE)
+        d.text((150, SLIDE_H - 60), "Khách hỏi, khách đáp. Nói không với quảng cáo, PR.", font=fnt(regular_path, 19), fill=(225, 240, 236))
+        cf = fnt(bold_path, 21)
+        bb = d.textbbox((0, 0), cta_text, font=cf)
+        cw = (bb[2] - bb[0]) + 44
+        draw_pill(d, (SLIDE_W - 64 - cw, SLIDE_H - 86), cta_text, cf, (*COLOR_WHITE, 255), COLOR_GREEN, pad_x=22, pad_y=12)
+
+    slides = post_data["slides"][:6]
+    total = len(slides)
+    out_paths: List[Path] = []
+    pillar_badge = PILLARS[pillar]["badge"]
+
+    for i, slide in enumerate(slides, start=1):
+        stype = str(slide.get("type", "point")).lower()
+        tag = str(slide.get("tag") or pillar_badge).upper()
+        heading = str(slide.get("heading") or post_data["title"]).strip()
+        subtitle = str(slide.get("subtitle") or "").strip()
+        bullets = [str(b).strip() for b in (slide.get("bullets") or []) if str(b).strip()]
+        note = str(slide.get("note") or "").strip()
+
+        if stype == "cover" or (i == 1 and stype != "closing"):
+            canvas = draw_gradient(COLOR_BLUE, COLOR_GREEN)
+            d = ImageDraw.Draw(canvas)
+            draw_pill(d, (64, 64), f"• {pillar_badge}", fnt(bold_path, 21), (255, 255, 255, 38), COLOR_WHITE, pad_x=24, pad_y=12)
+            df = fnt(semibold_path, 20)
+            dbb = d.textbbox((0, 0), date_label, font=df)
+            dw = (dbb[2] - dbb[0]) + 44
+            draw_pill(d, (SLIDE_W - 64 - dw, 64), date_label, df, (255, 255, 255, 32), COLOR_WHITE, pad_x=22, pad_y=12)
+
+            # Vertical cover title block centered generously
+            title_font = fnt(black_path, 74)
+            tlines = wrap_text(d, heading.upper(), title_font, SLIDE_W - 140)[:4]
+            sub_font = fnt(regular_path, 32)
+            slines = wrap_text(d, subtitle, sub_font, SLIDE_W - 160)[:3] if subtitle else []
+
+            lh_t = line_height(title_font, 1.24)
+            lh_s = line_height(sub_font, 1.38)
+            block_h = len(tlines) * lh_t + 34 + (len(slines) * lh_s if slines else 0)
+            y = max(300, (SLIDE_H - 180 - block_h) // 2 + 40)
+
+            d.rounded_rectangle((64, y - 34, 152, y - 24), radius=5, fill=(*COLOR_GOLD, 255))
+            for ln_idx, ln in enumerate(tlines):
+                color = (165, 240, 202) if ln_idx == 1 else COLOR_WHITE
+                d.text((64, y), ln, font=title_font, fill=color)
+                y += lh_t
+
+            if slines:
+                y += 28
+                for sln in slines:
+                    d.text((64, y), sln, font=sub_font, fill=(232, 245, 241))
+                    y += lh_s
+
+            draw_brand_footer_dark(canvas, f"Lướt xem ->  1/{total}")
+
+        elif stype == "closing" or i == total:
+            canvas = draw_gradient(COLOR_BLUE, (22, 92, 74))
+            d = ImageDraw.Draw(canvas)
+            draw_pill(d, (64, 64), f"• {tag}", fnt(bold_path, 21), (255, 255, 255, 38), COLOR_WHITE, pad_x=24, pad_y=12)
+            draw_pill(d, (SLIDE_W - 160, 64), f"{i}/{total}", fnt(bold_path, 21), (255, 255, 255, 32), COLOR_WHITE, pad_x=24, pad_y=12)
+
+            d.text((64, 185), "KHÁCH HỎI, KHÁCH ĐÁP", font=fnt(bold_path, 24), fill=COLOR_GOLD)
+            hf = fnt(black_path, 56)
+            hlines = wrap_text(d, heading, hf, SLIDE_W - 128)[:3]
+            y = 232
+            for ln in hlines:
+                d.text((64, y), ln, font=hf, fill=COLOR_WHITE)
+                y += line_height(hf, 1.24)
+
+            options = slide.get("options") or [
+                {"key": "A", "label": "Phương án 1", "desc": "Phù hợp đi gọn nhẹ"},
+                {"key": "B", "label": "Phương án 2", "desc": "Thích trải nghiệm kỹ"},
+                {"key": "C", "label": "Có gợi ý khác", "desc": "Bình luận chia sẻ thêm"},
+            ]
+            y = max(y + 44, 460)
+            opt_colors = [COLOR_GREEN, COLOR_BLUE, COLOR_CORAL]
+            for oi, opt in enumerate(options[:3]):
+                key_lbl = str(opt.get("key", chr(65 + oi)))[:2]
+                olabel = str(opt.get("label", "")).strip()
+                odesc = str(opt.get("desc", "")).strip()
+                card_h = 148
+                draw_shadow_card(canvas, (64, y, SLIDE_W - 64, y + card_h), radius=26, fill=COLOR_WHITE)
+                d = ImageDraw.Draw(canvas)
+                badge_col = opt_colors[oi % len(opt_colors)]
+                d.rounded_rectangle((96, y + 34, 176, y + 114), radius=20, fill=(*badge_col, 255))
+                kf = fnt(black_path, 38)
+                kb = d.textbbox((0, 0), key_lbl, font=kf)
+                d.text((136 - (kb[2] - kb[0]) // 2 - kb[0], y + 74 - (kb[3] - kb[1]) // 2 - kb[1]), key_lbl, font=kf, fill=COLOR_WHITE)
+                d.text((206, y + 34), olabel, font=fnt(bold_path, 30), fill=COLOR_DARK)
+                if odesc:
+                    d.text((206, y + 80), odesc, font=fnt(regular_path, 23), fill=COLOR_MUTED)
+                y += card_h + 28
+
+            if note:
+                ny = min(y + 20, SLIDE_H - 250)
+                nf = fnt(semibold_path, 24)
+                nlines = wrap_text(d, note, nf, SLIDE_W - 190)[:2]
+                nh = max(84, len(nlines) * line_height(nf, 1.3) + 34)
+                d.rounded_rectangle((64, ny, SLIDE_W - 64, ny + nh), radius=22, fill=(255, 255, 255, 32), outline=(255, 255, 255, 70), width=2)
+                ty = ny + (nh - len(nlines) * line_height(nf, 1.3)) // 2 + 2
+                for nln in nlines:
+                    d.text((96, ty), nln, font=nf, fill=COLOR_WHITE)
+                    ty += line_height(nf, 1.3)
+
+            draw_brand_footer_dark(canvas, "Lưu bài khi cần")
+
+        elif stype == "compare":
+            canvas = Image.new("RGBA", (SLIDE_W, SLIDE_H), (*COLOR_BG_LIGHT, 255))
+            draw_header_light(canvas, f"PHẦN {i - 1} • {tag}")
+            d = ImageDraw.Draw(canvas)
+
+            hf = fnt(black_path, 52)
+            hlines = wrap_text(d, heading, hf, SLIDE_W - 128)[:2]
+            y = 178
+            for ln in hlines:
+                d.text((64, y), ln, font=hf, fill=COLOR_DARK)
+                y += line_height(hf, 1.24)
+            y += 38
+
+            left_title = str(slide.get("left_title") or "NÊN CHỌN").upper()
+            right_title = str(slide.get("right_title") or "NÊN BỎ / TRÁNH").upper()
+            left_items = [str(x).strip() for x in (slide.get("left_items") or bullets[:2]) if str(x).strip()][:4]
+            right_items = [str(x).strip() for x in (slide.get("right_items") or bullets[2:]) if str(x).strip()][:4]
+
+            def draw_compare_block(title_txt: str, items: List[str], accent: Tuple[int, int, int], soft_bg: Tuple[int, int, int], top_y: int) -> int:
+                bf = fnt(regular_path, 28)
+                lh = line_height(bf, 1.35)
+                est_h = 112
+                wrapped_items = [wrap_text(d, it, bf, SLIDE_W - 220)[:3] for it in items]
+                for wl in wrapped_items:
+                    est_h += max(1, len(wl)) * lh + 26
+                est_h = max(est_h, 240)
+                draw_shadow_card(canvas, (64, top_y, SLIDE_W - 64, top_y + est_h), radius=28, fill=soft_bg, border=accent, border_w=2)
+                cd = ImageDraw.Draw(canvas)
+                draw_pill(cd, (96, top_y + 28), title_txt, fnt(bold_path, 22), (*accent, 255), COLOR_WHITE, pad_x=22, pad_y=10)
+                cy = top_y + 98
+                for wl in wrapped_items:
+                    cd.ellipse((100, cy + 12, 118, cy + 30), fill=(*accent, 255))
+                    for ltxt in wl:
+                        cd.text((138, cy), ltxt, font=bf, fill=COLOR_DARK)
+                        cy += lh
+                    cy += 22
+                return top_y + est_h
+
+            y = draw_compare_block(left_title, left_items, COLOR_GREEN, COLOR_WHITE, y)
+            y += 32
+            if right_items:
+                y = draw_compare_block(right_title, right_items, COLOR_CORAL, COLOR_CORAL_SOFT, y)
+
+            if note and y + 110 < SLIDE_H - 120:
+                ny = min(y + 30, SLIDE_H - 220)
+                nf = fnt(semibold_path, 23)
+                nlines = wrap_text(d, note, nf, SLIDE_W - 190)[:2]
+                nh = len(nlines) * line_height(nf, 1.3) + 40
+                d.rounded_rectangle((64, ny, SLIDE_W - 64, ny + nh), radius=20, fill=(*COLOR_BLUE_SOFT, 255))
+                d.rounded_rectangle((64, ny, 76, ny + nh), radius=6, fill=(*COLOR_BLUE, 255))
+                ty = ny + 20
+                for nln in nlines:
+                    d.text((98, ty), nln, font=nf, fill=COLOR_DARK)
+                    ty += line_height(nf, 1.3)
+
+            draw_footer_light(canvas, i, total)
+
+        else:
+            # Clean point / tips slide with generous whitespace
+            canvas = Image.new("RGBA", (SLIDE_W, SLIDE_H), (*COLOR_BG_LIGHT, 255))
+            draw_header_light(canvas, f"PHẦN {i - 1} • {tag}")
+            d = ImageDraw.Draw(canvas)
+
+            hf = fnt(black_path, 54)
+            hlines = wrap_text(d, heading, hf, SLIDE_W - 128)[:3]
+            y = 178
+            for ln in hlines:
+                d.text((64, y), ln, font=hf, fill=COLOR_DARK)
+                y += line_height(hf, 1.24)
+
+            if subtitle:
+                y += 10
+                sf = fnt(regular_path, 27)
+                for sln in wrap_text(d, subtitle, sf, SLIDE_W - 128)[:2]:
+                    d.text((64, y), sln, font=sf, fill=COLOR_MUTED)
+                    y += line_height(sf, 1.32)
+
+            y += 40
+            card_colors = [COLOR_GREEN, COLOR_BLUE]
+            for bi, bullet in enumerate(bullets[:4]):
+                bf = fnt(semibold_path, 30)
+                blines = wrap_text(d, bullet, bf, SLIDE_W - 260)[:3]
+                bh = max(118, len(blines) * line_height(bf, 1.34) + 52)
+                if y + bh > SLIDE_H - 220:
+                    break
+                draw_shadow_card(canvas, (64, y, SLIDE_W - 64, y + bh), radius=26, fill=COLOR_WHITE)
+                cd = ImageDraw.Draw(canvas)
+                accent = card_colors[bi % 2]
+                cd.rounded_rectangle((96, y + (bh - 58) // 2, 154, y + (bh + 58) // 2), radius=16, fill=(*accent, 255))
+                num_txt = f"0{bi + 1}"
+                nf_num = fnt(bold_path, 26)
+                nb = cd.textbbox((0, 0), num_txt, font=nf_num)
+                cd.text((125 - (nb[2] - nb[0]) // 2 - nb[0], y + bh // 2 - (nb[3] - nb[1]) // 2 - nb[1]), num_txt, font=nf_num, fill=COLOR_WHITE)
+
+                ty = y + (bh - len(blines) * line_height(bf, 1.34)) // 2
+                for bln in blines:
+                    cd.text((184, ty), bln, font=bf, fill=COLOR_DARK)
+                    ty += line_height(bf, 1.34)
+                y += bh + 26
+
+            if note and y + 90 < SLIDE_H - 110:
+                ny = min(y + 18, SLIDE_H - 220)
+                nf = fnt(semibold_path, 23)
+                nlines = wrap_text(d, note, nf, SLIDE_W - 190)[:2]
+                nh = len(nlines) * line_height(nf, 1.32) + 40
+                d.rounded_rectangle((64, ny, SLIDE_W - 64, ny + nh), radius=20, fill=(*COLOR_GOLD_SOFT, 255))
+                d.rounded_rectangle((64, ny, 76, ny + nh), radius=6, fill=(*COLOR_GOLD, 255))
+                ty = ny + 20
+                for nln in nlines:
+                    d.text((98, ty), nln, font=nf, fill=COLOR_DARK)
+                    ty += line_height(nf, 1.32)
+
+            draw_footer_light(canvas, i, total)
+
+        out_file = out_dir / f"slide-{i:02d}.png"
+        canvas.convert("RGB").save(out_file, format="PNG", optimize=True)
+        out_paths.append(out_file)
+
+    return out_paths, used_font_label
+
+
+def write_caption_md(
+    out_dir: Path,
+    post_data: Dict[str, Any],
+    pillar: str,
+    date_str: str,
+    slide_count: int,
+    font_label: str,
+    model: str,
+    is_sensitive: bool,
+) -> Path:
+    meta = PILLARS[pillar]
+    status_label = (
+        "[CẦN DUYỆT ĐẶC BIỆT - NHẠY CẢM]"
+        if is_sensitive
+        else "Chờ duyệt (sinh tự động bằng Gemini API)"
+    )
+    verify_notes = post_data.get("verify_notes") or [
+        "Kiểm tra lại thông tin thực tế, thời tiết và tình trạng điểm đến trước khi đăng."
+    ]
+    verify_md = "\n".join(f"  - {item}" for item in verify_notes)
+    safety_line = (
+        f"\n- **Cảnh báo an toàn:** {post_data.get('safety_reason') or 'Có nội dung nhạy cảm, cần chủ kênh tự duyệt kỹ.'}"
+        if is_sensitive
+        else ""
+    )
+
+    content = f"""# GÓI BÀI ĐĂNG — {post_data['title'].strip()} ({date_str})
+
+## Thông tin nội bộ (KHÔNG đăng phần này lên Fanpage)
+
+- **Mã tuyến:** `{pillar}` — {meta['name']} ({int(meta['weight'] * 100)}% tỷ trọng)
+- **Trạng thái:** `{status_label}`{safety_line}
+- **Nguồn tạo:** Script `scripts/generate_daily_post.py` (`{model}`)
+- **Bộ ảnh lướt:** {slide_count} trang (`slide-01.png` ... `slide-{slide_count:02d}.png`), kích thước `1080×1350px` (4:5), dạng thẻ chữ thương hiệu (`#248758`, `#1F648B`, `#FFFFFF`).
+- **Font chữ đã dùng trên slide:** `{font_label}`
+- **Điểm chủ kênh cần tự kiểm lại trước khi đăng:**
+{verify_md}
+
+---
+
+## Tiêu đề (Title)
+
+{post_data['title'].strip()}
+
+---
+
+## Caption đăng Fanpage
+
+{post_data['caption'].strip()}
+"""
+    path = out_dir / "caption.md"
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def allocate_post_dir(base_dir: Path, date_prefix: str, slug: str) -> Path:
+    """Create a unique YYYY-MM-DD-<slug> folder without overwriting older posts."""
+    base_dir.mkdir(parents=True, exist_ok=True)
+    candidate = base_dir / f"{date_prefix}-{slug}"
+    counter = 2
+    while candidate.exists():
+        candidate = base_dir / f"{date_prefix}-{slug}-{counter}"
+        counter += 1
+    candidate.mkdir(parents=True, exist_ok=False)
+    return candidate
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Tự động tạo 1 bài mới hàng ngày bằng Gemini API.")
+    parser.add_argument("--pillar", choices=list(PILLARS.keys()), help="Ép chọn mã tuyến (Q&A, RV, KN, TT).")
+    parser.add_argument("--date", help="Ngày đặt tên thư mục YYYY-MM-DD (mặc định: hôm nay giờ VN).")
+    parser.add_argument("--dry-run", action="store_true", help="Chỉ kiểm tra chọn tuyến & prompt, không gọi Gemini hay tạo thư mục.")
+    parser.add_argument(
+        "--write-path",
+        help="Ghi đường dẫn tương đối của thư mục bài vừa tạo vào file này (tiện cho GitHub Actions).",
+    )
+    args = parser.parse_args()
+
+    load_env_file()
+    now_vn = datetime.now(VN_TZ)
+    date_prefix = args.date or now_vn.strftime("%Y-%m-%d")
+    date_label = now_vn.strftime("%d/%m/%Y")
+
+    existing = collect_existing_posts()
+    pillar = choose_pillar(existing, forced=args.pillar)
+    model = os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+
+    print(f"Ngày chạy (VN): {date_prefix} | Số bài đã có: {len(existing)}")
+    print(f"Tuyến được chọn: {pillar} ({PILLARS[pillar]['name']})")
+    print(f"Model Gemini: {model}")
+
+    if args.dry_run:
+        print("\nCác bài cũ đang được loại trừ trùng lặp:")
+        for r in existing:
+            print(f"  - {r['folder']} | {r['pillar'] or '?'} | {r['title']}")
+        print("\nDRY RUN hoàn tất (không gọi Gemini API, không tạo thư mục mới).")
+        return 0
+
+    env = require_env("GEMINI_API_KEY")
+    prompt = build_prompt(now_vn, pillar, existing)
+    post_data = call_gemini_json(env["GEMINI_API_KEY"], model, prompt)
+
+    is_sensitive = bool(post_data.get("safety_flag"))
+    target_root = DRAFTS_DIR if is_sensitive else POSTS_DIR
+    slug = slugify_vi(str(post_data.get("slug") or post_data["title"]))
+    out_dir = allocate_post_dir(target_root, date_prefix, slug)
+
+    slides, font_label = render_slides(post_data, out_dir, pillar, date_label)
+    caption_path = write_caption_md(
+        out_dir,
+        post_data,
+        pillar,
+        date_prefix,
+        len(slides),
+        font_label,
+        model,
+        is_sensitive,
+    )
+
+    rel_dir = str(out_dir.relative_to(PROJECT_ROOT))
+    print(f"Đã tạo bài mới: {rel_dir}")
+    print(f"Caption: {caption_path.relative_to(PROJECT_ROOT)}")
+    print(f"Slides ({len(slides)} trang): {[p.name for p in slides]}")
+    if is_sensitive:
+        print("CẢNH BÁO: Bài có safety_flag=true nên đã lưu vào ban-nhap/ (không tự gửi duyệt đăng).")
+
+    if args.write_path:
+        Path(args.write_path).write_text(rel_dir + "\n", encoding="utf-8")
+
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(f"LỖI: {exc}", file=sys.stderr)
+        raise SystemExit(1)

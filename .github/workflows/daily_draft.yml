@@ -6,12 +6,19 @@ on:
     - cron: '0 1 * * *'
   workflow_dispatch:
     inputs:
-      post_dir:
-        description: "Thư mục bài đăng cụ thể (để trống để tự lấy bài mới nhất trong bai-dang/)"
+      pillar:
+        description: "Ép chọn tuyến nội dung (để trống để tự chọn theo tỷ lệ Q&A 35%, RV 30%, KN 25%, TT 10%)"
         required: false
+        type: choice
+        options:
+          - ""
+          - "Q&A"
+          - "RV"
+          - "KN"
+          - "TT"
         default: ""
       force_resend:
-        description: "Gửi lại dù bài này đã ở trạng thái chờ duyệt"
+        description: "Bắt buộc gửi lại kể cả khi bài đã có trong sent_history.json"
         type: boolean
         required: false
         default: false
@@ -36,34 +43,55 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Run content agent to generate new post (optional hook)
-        env:
-          AGENT_CMD: ${{ vars.AGENT_CMD }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      - name: Install Pillow and Vietnamese fonts
         run: |
-          if [ -n "$AGENT_CMD" ]; then
-            echo "Đang chạy lệnh tạo bài từ biến AGENT_CMD..."
-            bash -c "$AGENT_CMD"
-          else
-            echo "Chưa cấu hình biến repo AGENT_CMD — sẽ dùng bài mới nhất đã có sẵn trong bai-dang/."
-          fi
+          python3 -m pip install --upgrade pip pillow
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-core fonts-dejavu-core
+          mkdir -p scripts/fonts
+          for w in Regular Medium SemiBold Bold ExtraBold; do
+            curl -fsSL "https://github.com/google/fonts/raw/main/ofl/bevietnampro/BeVietnamPro-${w}.ttf" \
+              -o "scripts/fonts/BeVietnamPro-${w}.ttf" || rm -f "scripts/fonts/BeVietnamPro-${w}.ttf"
+          done
+          ls -la scripts/fonts/ || true
 
-      - name: Send draft album and caption to Telegram
+      - name: Generate new daily post with Gemini API
+        id: generate
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          INPUT_PILLAR: ${{ inputs.pillar }}
+        run: |
+          OUT_FILE="$RUNNER_TEMP/new_post_path.txt"
+          ARGS=(--write-path "$OUT_FILE")
+          if [ -n "$INPUT_PILLAR" ]; then
+            ARGS+=(--pillar "$INPUT_PILLAR")
+          fi
+          python3 scripts/generate_daily_post.py "${ARGS[@]}"
+          NEW_POST_DIR="$(cat "$OUT_FILE" | tr -d '\r\n')"
+          echo "post_dir=$NEW_POST_DIR" >> "$GITHUB_OUTPUT"
+          echo "Đã sinh bài mới tại: $NEW_POST_DIR"
+
+      - name: Send newly created draft to Telegram
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          INPUT_POST_DIR: ${{ inputs.post_dir }}
+          NEW_POST_DIR: ${{ steps.generate.outputs.post_dir }}
           INPUT_FORCE: ${{ inputs.force_resend }}
         run: |
-          ARGS=()
-          if [ -n "$INPUT_POST_DIR" ]; then
-            ARGS+=(--post-dir "$INPUT_POST_DIR")
+          if [[ "$NEW_POST_DIR" == ban-nhap/* ]]; then
+            echo "Bài mới bị gắn cờ nhạy cảm và lưu tại $NEW_POST_DIR — KHÔNG tự gửi duyệt đăng Facebook."
+            exit 0
           fi
+          ARGS=(--post-dir "$NEW_POST_DIR")
           if [ "$INPUT_FORCE" = "true" ]; then
             ARGS+=(--force)
           fi
           python3 scripts/send_to_telegram.py "${ARGS[@]}"
+
+      - name: Remove temporary downloaded fonts before commit
+        if: always()
+        run: rm -rf scripts/fonts
 
       - name: Upload pending draft artifact (backup)
         if: always()
@@ -72,26 +100,27 @@ jobs:
           name: pending-fanpage-draft
           path: |
             pending_post.json
+            sent_history.json
             bai-dang/
+            ban-nhap/
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Commit draft folder and pending_post.json
+      - name: Commit new post, pending_post.json, and sent_history.json
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          if [ -f pending_post.json ]; then
-            git add pending_post.json
-          fi
-          if [ -d bai-dang ]; then
-            git add bai-dang/
-          fi
+          for target in pending_post.json sent_history.json bai-dang ban-nhap; do
+            if [ -e "$target" ]; then
+              git add "$target"
+            fi
+          done
 
           if git diff --cached --quiet; then
             echo "Không có thay đổi nào cần commit."
           else
-            git commit -m "chore: save daily draft & pending_post.json [skip ci]"
+            git commit -m "chore: generate daily post & update Telegram pending state [skip ci]"
             git pull --rebase origin "${GITHUB_REF_NAME}" || true
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi

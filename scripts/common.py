@@ -19,7 +19,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 POSTS_DIR = PROJECT_ROOT / "bai-dang"
+DRAFTS_DIR = PROJECT_ROOT / "ban-nhap"
 PENDING_STATE_FILE = PROJECT_ROOT / "pending_post.json"
+SENT_HISTORY_FILE = PROJECT_ROOT / "sent_history.json"
 DEFAULT_FB_GRAPH_VERSION = "v21.0"
 SLIDE_PATTERN = re.compile(r"^slide-(\d+)\.png$", re.IGNORECASE)
 
@@ -166,6 +168,85 @@ def save_pending_state(state: Dict[str, Any], state_file: Path = PENDING_STATE_F
         encoding="utf-8",
     )
     tmp_path.replace(state_file)
+
+
+def load_sent_history(history_file: Path = SENT_HISTORY_FILE) -> Dict[str, Any]:
+    """Read sent_history.json tracking posts already sent or excluded from resending."""
+    if not history_file.is_file():
+        return {"sent_posts": [], "entries": []}
+    try:
+        data = json.loads(history_file.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {"sent_posts": [], "entries": []}
+        data.setdefault("sent_posts", [])
+        data.setdefault("entries", [])
+        return data
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"File lịch sử {history_file} bị lỗi JSON: {exc}") from exc
+
+
+def record_sent_post(
+    post_rel: str,
+    *,
+    reason: str = "sent_to_telegram",
+    timestamp: Optional[str] = None,
+    history_file: Path = SENT_HISTORY_FILE,
+) -> None:
+    """Add a post directory to sent_history.json so send_to_telegram never re-sends it."""
+    from datetime import datetime, timezone
+
+    data = load_sent_history(history_file)
+    sent_posts: List[str] = list(data.get("sent_posts", []))
+    entries: List[Dict[str, Any]] = list(data.get("entries", []))
+    if post_rel not in sent_posts:
+        sent_posts.append(post_rel)
+        entries.append(
+            {
+                "post_dir": post_rel,
+                "recorded_at": timestamp or datetime.now(timezone.utc).isoformat(),
+                "reason": reason,
+            }
+        )
+    data["sent_posts"] = sent_posts
+    data["entries"] = entries
+
+    tmp_path = history_file.with_suffix(".json.tmp")
+    tmp_path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    tmp_path.replace(history_file)
+
+
+def find_latest_unsent_post_dir(
+    posts_root: Path = POSTS_DIR,
+    history_file: Path = SENT_HISTORY_FILE,
+    pending_file: Path = PENDING_STATE_FILE,
+) -> Optional[Path]:
+    """Find newest publishable post in bai-dang/ not yet sent or currently pending."""
+    if not posts_root.is_dir():
+        return None
+
+    history = load_sent_history(history_file)
+    already_sent = set(history.get("sent_posts", []))
+    pending = load_pending_state(pending_file)
+    if pending.get("status") == "pending" and pending.get("post_dir"):
+        already_sent.add(str(pending["post_dir"]))
+
+    candidates: List[Path] = []
+    for child in posts_root.iterdir():
+        if not child.is_dir():
+            continue
+        rel = str(child.resolve().relative_to(PROJECT_ROOT))
+        if rel in already_sent:
+            continue
+        if (child / "caption.md").is_file() and sort_slides(child):
+            candidates.append(child)
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: (p.name, p.stat().st_mtime), reverse=True)
+    return candidates[0]
 
 
 def encode_multipart_formdata(
