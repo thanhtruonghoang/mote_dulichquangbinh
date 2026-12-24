@@ -2,8 +2,8 @@ name: Check Approval and Publish to Facebook
 
 on:
   schedule:
-    # 05:00 UTC = 12:00 trua gio Viet Nam (UTC+7)
-    - cron: '0 5 * * *'
+    # 04:00 UTC = 11:00 trua gio Viet Nam (UTC+7)
+    - cron: '0 4 * * *'
     # 11:00 UTC = 18:00 toi gio Viet Nam (UTC+7)
     - cron: '0 11 * * *'
   workflow_dispatch:
