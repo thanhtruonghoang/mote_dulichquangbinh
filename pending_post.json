@@ -1,0 +1,27 @@
+{
+  "status": "pending",
+  "post_dir": "bai-dang/2026-12-24-noel-checkin-dong-hoi",
+  "caption_file": "caption.md",
+  "slides": [
+    "slide-01.png",
+    "slide-02.png",
+    "slide-03.png",
+    "slide-04.png",
+    "slide-05.png",
+    "slide-06.png"
+  ],
+  "sent_at": "2026-12-24T04:52:35.210120+00:00",
+  "sent_at_epoch": 1798087955,
+  "min_update_id": 0,
+  "last_processed_update_id": 0,
+  "telegram_media_message_ids": [
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "telegram_caption_message_id": 10,
+  "last_published": null
+}
