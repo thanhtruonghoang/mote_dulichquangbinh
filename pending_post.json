@@ -1,7 +1,26 @@
 {
-  "status": "idle",
-  "post_dir": null,
+  "status": "pending",
+  "post_dir": "bai-dang/2026-12-24-chon-quan-an-va-cho-nghi-thang-12",
+  "caption_file": "caption.md",
+  "slides": [
+    "slide-01.png",
+    "slide-02.png",
+    "slide-03.png",
+    "slide-04.png",
+    "slide-05.png"
+  ],
+  "sent_at": "2026-12-24T16:29:58.887873+00:00",
+  "sent_at_epoch": 1798129798,
+  "min_update_id": 583044567,
   "last_processed_update_id": 583044567,
+  "telegram_media_message_ids": [
+    31,
+    32,
+    33,
+    34,
+    35
+  ],
+  "telegram_caption_message_id": 37,
   "last_published": {
     "post_dir": "bai-dang/2026-12-24-kinh-nghiem-di-quang-binh-thang-12-troi",
     "title": "THỜI TIẾT THÁNG 12 LẠNH VÀ GIÓ ĐÔNG BẮC, ĐI QUẢNG BÌNH THẾ NÀO CHO ĐÚNG CÁCH?",

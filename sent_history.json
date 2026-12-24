@@ -1,7 +1,8 @@
 {
   "sent_posts": [
     "bai-dang/2026-12-24-noel-checkin-dong-hoi",
-    "bai-dang/2026-12-24-kinh-nghiem-di-quang-binh-thang-12-troi"
+    "bai-dang/2026-12-24-kinh-nghiem-di-quang-binh-thang-12-troi",
+    "bai-dang/2026-12-24-chon-quan-an-va-cho-nghi-thang-12"
   ],
   "entries": [
     {
@@ -12,6 +13,11 @@
     {
       "post_dir": "bai-dang/2026-12-24-kinh-nghiem-di-quang-binh-thang-12-troi",
       "recorded_at": "2026-12-24T13:26:15.929125+00:00",
+      "reason": "sent_to_telegram"
+    },
+    {
+      "post_dir": "bai-dang/2026-12-24-chon-quan-an-va-cho-nghi-thang-12",
+      "recorded_at": "2026-12-24T16:29:58.887873+00:00",
       "reason": "sent_to_telegram"
     }
   ]
