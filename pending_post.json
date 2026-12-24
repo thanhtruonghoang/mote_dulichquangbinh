@@ -1,28 +1,26 @@
 {
   "status": "pending",
-  "post_dir": "bai-dang/2026-12-24-noel-checkin-dong-hoi",
+  "post_dir": "bai-dang/2026-12-24-kinh-nghiem-di-quang-binh-thang-12-troi",
   "caption_file": "caption.md",
   "slides": [
     "slide-01.png",
     "slide-02.png",
     "slide-03.png",
     "slide-04.png",
-    "slide-05.png",
-    "slide-06.png"
+    "slide-05.png"
   ],
-  "sent_at": "2026-12-24T08:23:06.073717+00:00",
-  "sent_at_epoch": 1798100586,
+  "sent_at": "2026-12-24T13:26:15.929125+00:00",
+  "sent_at_epoch": 1798118775,
   "min_update_id": 583044565,
   "last_processed_update_id": 583044565,
   "telegram_media_message_ids": [
-    13,
-    14,
-    15,
-    16,
-    17,
-    18
+    21,
+    22,
+    23,
+    24,
+    25
   ],
-  "telegram_caption_message_id": 20,
+  "telegram_caption_message_id": 27,
   "last_published": {
     "post_dir": "bai-dang/2026-12-24-noel-checkin-dong-hoi",
     "post_id": "877297865473654_122151330297161860",
