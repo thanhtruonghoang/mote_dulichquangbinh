@@ -1,0 +1,57 @@
+name: Check Approval and Publish to Facebook
+
+on:
+  schedule:
+    # 05:00 UTC = 12:00 trua gio Viet Nam (UTC+7)
+    - cron: '0 5 * * *'
+    # 11:00 UTC = 18:00 toi gio Viet Nam (UTC+7)
+    - cron: '0 11 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fanpage-publish
+  cancel-in-progress: false
+
+jobs:
+  check-and-publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check Telegram /duyet and publish album to Facebook
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_ACCESS_TOKEN: ${{ secrets.FB_PAGE_ACCESS_TOKEN }}
+          FB_GRAPH_API_VERSION: ${{ vars.FB_GRAPH_API_VERSION || 'v21.0' }}
+        run: python3 scripts/publish_to_facebook.py
+
+      - name: Commit updated pending_post.json after publishing
+        run: |
+          if [ ! -f pending_post.json ]; then
+            echo "Chưa có pending_post.json."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pending_post.json
+
+          if git diff --cached --quiet; then
+            echo "Trạng thái pending_post.json không thay đổi."
+          else
+            git commit -m "chore: clear pending_post.json after Facebook publish [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi

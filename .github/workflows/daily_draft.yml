@@ -1,0 +1,97 @@
+name: Daily Draft to Telegram
+
+on:
+  schedule:
+    # 01:00 UTC = 08:00 sang gio Viet Nam (UTC+7)
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+    inputs:
+      post_dir:
+        description: "Thư mục bài đăng cụ thể (để trống để tự lấy bài mới nhất trong bai-dang/)"
+        required: false
+        default: ""
+      force_resend:
+        description: "Gửi lại dù bài này đã ở trạng thái chờ duyệt"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fanpage-daily-draft
+  cancel-in-progress: false
+
+jobs:
+  draft-and-send:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run content agent to generate new post (optional hook)
+        env:
+          AGENT_CMD: ${{ vars.AGENT_CMD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$AGENT_CMD" ]; then
+            echo "Đang chạy lệnh tạo bài từ biến AGENT_CMD..."
+            bash -c "$AGENT_CMD"
+          else
+            echo "Chưa cấu hình biến repo AGENT_CMD — sẽ dùng bài mới nhất đã có sẵn trong bai-dang/."
+          fi
+
+      - name: Send draft album and caption to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          INPUT_POST_DIR: ${{ inputs.post_dir }}
+          INPUT_FORCE: ${{ inputs.force_resend }}
+        run: |
+          ARGS=()
+          if [ -n "$INPUT_POST_DIR" ]; then
+            ARGS+=(--post-dir "$INPUT_POST_DIR")
+          fi
+          if [ "$INPUT_FORCE" = "true" ]; then
+            ARGS+=(--force)
+          fi
+          python3 scripts/send_to_telegram.py "${ARGS[@]}"
+
+      - name: Upload pending draft artifact (backup)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pending-fanpage-draft
+          path: |
+            pending_post.json
+            bai-dang/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Commit draft folder and pending_post.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -f pending_post.json ]; then
+            git add pending_post.json
+          fi
+          if [ -d bai-dang ]; then
+            git add bai-dang/
+          fi
+
+          if git diff --cached --quiet; then
+            echo "Không có thay đổi nào cần commit."
+          else
+            git commit -m "chore: save daily draft & pending_post.json [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
