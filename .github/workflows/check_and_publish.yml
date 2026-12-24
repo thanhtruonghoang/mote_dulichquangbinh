@@ -1,4 +1,4 @@
-name: Check Approval and Publish to Facebook
+name: Check Approval and Send to Make
 
 on:
   schedule:
@@ -28,16 +28,16 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Check Telegram /duyet and publish album to Facebook
+      - name: Check Telegram /duyet and trigger Make.com webhook
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
-          FB_PAGE_ACCESS_TOKEN: ${{ secrets.FB_PAGE_ACCESS_TOKEN }}
-          FB_GRAPH_API_VERSION: ${{ vars.FB_GRAPH_API_VERSION || 'v21.0' }}
+          MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          GITHUB_RAW_BASE_URL: ${{ vars.GITHUB_RAW_BASE_URL }}
         run: python3 scripts/publish_to_facebook.py
 
-      - name: Commit updated pending_post.json after publishing
+      - name: Commit updated pending_post.json after sending
         run: |
           if [ ! -f pending_post.json ]; then
             echo "Chưa có pending_post.json."
@@ -51,7 +51,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "Trạng thái pending_post.json không thay đổi."
           else
-            git commit -m "chore: clear pending_post.json after Facebook publish [skip ci]"
+            git commit -m "chore: clear pending_post.json after Make webhook dispatch [skip ci]"
             git pull --rebase origin "${GITHUB_REF_NAME}" || true
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
