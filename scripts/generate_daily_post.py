@@ -20,6 +20,7 @@ import os
 import random
 import re
 import sys
+import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -39,6 +40,13 @@ from common import (
 )
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash-lite",
+]
+TRANSIENT_HTTP_MARKERS = ("HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "Lỗi kết nối")
+RETRY_DELAYS_SEC = (0, 6, 15)
 VN_TZ = timezone(timedelta(hours=7))
 
 PILLARS: Dict[str, Dict[str, Any]] = {
@@ -277,12 +285,19 @@ Cấu trúc tuyến bắt buộc: {meta['structure']}
 Đảm bảo `slides` có đúng **5 hoặc 6 phần tử**: bắt đầu bằng `type: "cover"`, kết thúc bằng `type: "closing"`, ở giữa là 3 hoặc 4 slide `point` / `compare`."""
 
 
-def call_gemini_json(api_key: str, model: str, prompt: str) -> Dict[str, Any]:
-    """Call Gemini generateContent REST API and parse structured JSON output."""
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        f"?key={api_key}"
-    )
+def _candidate_models(primary_model: str) -> List[str]:
+    """Build ordered deduplicated list of Gemini models to try."""
+    raw_extra = os.environ.get("GEMINI_FALLBACK_MODELS", "").strip()
+    extra = [m.strip() for m in raw_extra.split(",") if m.strip()] if raw_extra else DEFAULT_FALLBACK_MODELS
+    ordered: List[str] = []
+    for name in [primary_model, *extra]:
+        if name and name not in ordered:
+            ordered.append(name)
+    return ordered
+
+
+def call_gemini_json(api_key: str, model: str, prompt: str) -> Tuple[Dict[str, Any], str]:
+    """Call Gemini generateContent REST API with retry/backoff and model fallback."""
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -291,14 +306,62 @@ def call_gemini_json(api_key: str, model: str, prompt: str) -> Dict[str, Any]:
         },
     }
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    res = http_json(
-        url,
-        method="POST",
-        data=body,
-        headers={"Content-Type": "application/json; charset=utf-8"},
-        timeout=90,
-        redact_secrets=[api_key],
-    )
+
+    candidates_models = _candidate_models(model)
+    last_error: Optional[Exception] = None
+    res: Optional[Dict[str, Any]] = None
+    winning_model = model
+
+    for idx_m, current_model in enumerate(candidates_models):
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/{current_model}:generateContent"
+            f"?key={api_key}"
+        )
+        for attempt, delay in enumerate(RETRY_DELAYS_SEC, start=1):
+            if delay > 0:
+                print(
+                    f"Model {current_model} tạm quá tải — chờ {delay}s rồi thử lại (lần {attempt}/{len(RETRY_DELAYS_SEC)})...",
+                    file=sys.stderr,
+                )
+                time.sleep(delay)
+            try:
+                res = http_json(
+                    url,
+                    method="POST",
+                    data=body,
+                    headers={"Content-Type": "application/json; charset=utf-8"},
+                    timeout=90,
+                    redact_secrets=[api_key],
+                )
+                winning_model = current_model
+                break
+            except RuntimeError as exc:
+                last_error = exc
+                msg = str(exc)
+                if "HTTP 404" in msg:
+                    print(
+                        f"Model {current_model} trả HTTP 404 — chuyển sang model dự phòng...",
+                        file=sys.stderr,
+                    )
+                    break
+                if any(marker in msg for marker in TRANSIENT_HTTP_MARKERS) and attempt < len(RETRY_DELAYS_SEC):
+                    continue
+                if any(marker in msg for marker in TRANSIENT_HTTP_MARKERS) and idx_m < len(candidates_models) - 1:
+                    print(
+                        f"Model {current_model} vẫn quá tải sau {attempt} lần thử — chuyển sang model dự phòng...",
+                        file=sys.stderr,
+                    )
+                    break
+                raise
+        if res is not None:
+            break
+
+    if res is None:
+        raise last_error or RuntimeError("Không gọi được model Gemini nào.")
+
+    if winning_model != model:
+        print(f"Đã chuyển sang model dự phòng thành công: {winning_model}")
+
     candidates = res.get("candidates") or []
     if not candidates:
         raise RuntimeError(f"Gemini API không trả về candidates: {res}")
@@ -320,7 +383,7 @@ def call_gemini_json(api_key: str, model: str, prompt: str) -> Dict[str, Any]:
     if not isinstance(data["slides"], list) or len(data["slides"]) == 0:
         raise RuntimeError("JSON từ Gemini có 'slides' không hợp lệ.")
     data["slides"] = data["slides"][:6]
-    return data
+    return data, winning_model
 
 
 def _find_font_file(weight: str) -> Optional[str]:
@@ -870,7 +933,7 @@ def main() -> int:
 
     env = require_env("GEMINI_API_KEY")
     prompt = build_prompt(now_vn, pillar, existing)
-    post_data = call_gemini_json(env["GEMINI_API_KEY"], model, prompt)
+    post_data, used_model = call_gemini_json(env["GEMINI_API_KEY"], model, prompt)
 
     is_sensitive = bool(post_data.get("safety_flag"))
     target_root = DRAFTS_DIR if is_sensitive else POSTS_DIR
@@ -885,7 +948,7 @@ def main() -> int:
         date_prefix,
         len(slides),
         font_label,
-        model,
+        used_model,
         is_sensitive,
     )
 
