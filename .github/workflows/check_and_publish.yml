@@ -2,10 +2,10 @@ name: Check Approval and Send to Make
 
 on:
   schedule:
-    # 04:00 UTC = 11:00 trua gio Viet Nam (UTC+7)
-    - cron: '0 4 * * *'
-    # 11:00 UTC = 18:00 toi gio Viet Nam (UTC+7)
-    - cron: '0 11 * * *'
+    # 03:30 UTC = 10:30 trua gio Viet Nam (UTC+7) - day som 30 phut de bu tre hang cho GitHub Actions
+    - cron: '30 3 * * *'
+    # 10:30 UTC = 17:30 chieu gio Viet Nam (UTC+7) - day som 30 phut de bu tre hang cho GitHub Actions
+    - cron: '30 10 * * *'
   workflow_dispatch:
 
 permissions:
