@@ -1,22 +1,22 @@
 {
   "status": "pending",
-  "post_dir": "bai-dang/2026-12-25-chon-quan-cafe-va-diem-ngam-canh-thang",
+  "post_dir": "bai-dang/2026-12-26-chon-khu-nghi-ven-bien-thang-12",
   "caption_file": "caption.md",
   "slides": [
     "slide-01.png",
     "slide-02.png",
     "slide-03.png"
   ],
-  "sent_at": "2026-12-25T06:00:17.888714+00:00",
-  "sent_at_epoch": 1798178417,
-  "min_update_id": 583044569,
-  "last_processed_update_id": 583044569,
+  "sent_at": "2026-12-26T01:33:24.667831+00:00",
+  "sent_at_epoch": 1798248804,
+  "min_update_id": 583044570,
+  "last_processed_update_id": 583044570,
   "telegram_media_message_ids": [
-    41,
-    42,
-    43
+    47,
+    48,
+    49
   ],
-  "telegram_caption_message_id": 45,
+  "telegram_caption_message_id": 51,
   "last_published": {
     "post_dir": "bai-dang/2026-12-24-chon-quan-an-va-cho-nghi-thang-12",
     "title": "THỜI TIẾT LẠNH THÁNG 12: ĐI QUẢNG BÌNH NÊN ĂN GÌ, Ở ĐÂU ĐỂ KHÔNG BỊ LẠNH VÀ BƠ VƠ?",

@@ -3,7 +3,8 @@
     "bai-dang/2026-12-24-noel-checkin-dong-hoi",
     "bai-dang/2026-12-24-kinh-nghiem-di-quang-binh-thang-12-troi",
     "bai-dang/2026-12-24-chon-quan-an-va-cho-nghi-thang-12",
-    "bai-dang/2026-12-25-chon-quan-cafe-va-diem-ngam-canh-thang"
+    "bai-dang/2026-12-25-chon-quan-cafe-va-diem-ngam-canh-thang",
+    "bai-dang/2026-12-26-chon-khu-nghi-ven-bien-thang-12"
   ],
   "entries": [
     {
@@ -24,6 +25,11 @@
     {
       "post_dir": "bai-dang/2026-12-25-chon-quan-cafe-va-diem-ngam-canh-thang",
       "recorded_at": "2026-12-25T06:00:17.888714+00:00",
+      "reason": "sent_to_telegram"
+    },
+    {
+      "post_dir": "bai-dang/2026-12-26-chon-khu-nghi-ven-bien-thang-12",
+      "recorded_at": "2026-12-26T01:33:24.667831+00:00",
       "reason": "sent_to_telegram"
     }
   ]
