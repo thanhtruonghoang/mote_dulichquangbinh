@@ -1,29 +1,14 @@
 {
-  "status": "pending",
-  "post_dir": "bai-dang/2026-12-26-chon-khu-nghi-ven-bien-thang-12",
-  "caption_file": "caption.md",
-  "slides": [
-    "slide-01.png",
-    "slide-02.png",
-    "slide-03.png"
-  ],
-  "sent_at": "2026-12-26T01:33:24.667831+00:00",
-  "sent_at_epoch": 1798248804,
-  "min_update_id": 583044570,
-  "last_processed_update_id": 583044570,
-  "telegram_media_message_ids": [
-    47,
-    48,
-    49
-  ],
-  "telegram_caption_message_id": 51,
+  "status": "idle",
+  "post_dir": null,
+  "last_processed_update_id": 583044571,
   "last_published": {
-    "post_dir": "bai-dang/2026-12-24-chon-quan-an-va-cho-nghi-thang-12",
-    "title": "THỜI TIẾT LẠNH THÁNG 12: ĐI QUẢNG BÌNH NÊN ĂN GÌ, Ở ĐÂU ĐỂ KHÔNG BỊ LẠNH VÀ BƠ VƠ?",
+    "post_dir": "bai-dang/2026-12-26-chon-khu-nghi-ven-bien-thang-12",
+    "title": "THỜI TIẾT LẠNH THÁNG 12: ĐI QUẢNG BÌNH NÊN Ở KHU VỰC NÀO ĐỂ TIỆN NHẤT?",
     "via": "make_webhook",
-    "slides_count": 5,
-    "image_url": "https://raw.githubusercontent.com/thanhtruonghoang/mote_dulichquangbinh/main/bai-dang/2026-12-24-chon-quan-an-va-cho-nghi-thang-12/slide-01.png",
+    "slides_count": 3,
+    "image_url": "https://raw.githubusercontent.com/thanhtruonghoang/mote_dulichquangbinh/main/bai-dang/2026-12-26-chon-khu-nghi-ven-bien-thang-12/slide-01.png",
     "sheet_updated": true,
-    "published_at": "2026-12-24T16:31:14.523871+00:00"
+    "published_at": "2026-12-26T04:17:33.923164+00:00"
   }
 }
