@@ -1,7 +1,22 @@
 {
-  "status": "idle",
-  "post_dir": null,
+  "status": "pending",
+  "post_dir": "bai-dang/2026-12-27-thang-12-di-quang-binh-nen-di-hang",
+  "caption_file": "caption.md",
+  "slides": [
+    "slide-01.png",
+    "slide-02.png",
+    "slide-03.png"
+  ],
+  "sent_at": "2026-12-27T01:32:56.316613+00:00",
+  "sent_at_epoch": 1798335176,
+  "min_update_id": 583044571,
   "last_processed_update_id": 583044571,
+  "telegram_media_message_ids": [
+    54,
+    55,
+    56
+  ],
+  "telegram_caption_message_id": 58,
   "last_published": {
     "post_dir": "bai-dang/2026-12-26-chon-khu-nghi-ven-bien-thang-12",
     "title": "THỜI TIẾT LẠNH THÁNG 12: ĐI QUẢNG BÌNH NÊN Ở KHU VỰC NÀO ĐỂ TIỆN NHẤT?",
