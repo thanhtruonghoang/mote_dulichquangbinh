@@ -5,7 +5,8 @@
     "bai-dang/2026-12-24-chon-quan-an-va-cho-nghi-thang-12",
     "bai-dang/2026-12-25-chon-quan-cafe-va-diem-ngam-canh-thang",
     "bai-dang/2026-12-26-chon-khu-nghi-ven-bien-thang-12",
-    "bai-dang/2026-12-27-thang-12-di-quang-binh-nen-di-hang"
+    "bai-dang/2026-12-27-thang-12-di-quang-binh-nen-di-hang",
+    "bai-dang/2026-12-28-thang-12-di-bien-nhat-le-hay-vao"
   ],
   "entries": [
     {
@@ -36,6 +37,11 @@
     {
       "post_dir": "bai-dang/2026-12-27-thang-12-di-quang-binh-nen-di-hang",
       "recorded_at": "2026-12-27T01:32:56.316613+00:00",
+      "reason": "sent_to_telegram"
+    },
+    {
+      "post_dir": "bai-dang/2026-12-28-thang-12-di-bien-nhat-le-hay-vao",
+      "recorded_at": "2026-12-28T01:44:30.143602+00:00",
       "reason": "sent_to_telegram"
     }
   ]
