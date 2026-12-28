@@ -1,29 +1,14 @@
 {
-  "status": "pending",
-  "post_dir": "bai-dang/2026-12-28-thang-12-di-bien-nhat-le-hay-vao",
-  "caption_file": "caption.md",
-  "slides": [
-    "slide-01.png",
-    "slide-02.png",
-    "slide-03.png"
-  ],
-  "sent_at": "2026-12-28T01:44:30.143602+00:00",
-  "sent_at_epoch": 1798422270,
-  "min_update_id": 583044572,
-  "last_processed_update_id": 583044572,
-  "telegram_media_message_ids": [
-    60,
-    61,
-    62
-  ],
-  "telegram_caption_message_id": 64,
+  "status": "idle",
+  "post_dir": null,
+  "last_processed_update_id": 583044573,
   "last_published": {
-    "post_dir": "bai-dang/2026-12-26-chon-khu-nghi-ven-bien-thang-12",
-    "title": "THỜI TIẾT LẠNH THÁNG 12: ĐI QUẢNG BÌNH NÊN Ở KHU VỰC NÀO ĐỂ TIỆN NHẤT?",
+    "post_dir": "bai-dang/2026-12-28-thang-12-di-bien-nhat-le-hay-vao",
+    "title": "THỜI TIẾT THÁNG 12 SE LẠNH: ĐI DẠO BIỂN NHẬT LỆ HAY VÀO PHỐ ĐỒNG HỚI CHƠI?",
     "via": "make_webhook",
     "slides_count": 3,
-    "image_url": "https://raw.githubusercontent.com/thanhtruonghoang/mote_dulichquangbinh/main/bai-dang/2026-12-26-chon-khu-nghi-ven-bien-thang-12/slide-01.png",
+    "image_url": "https://raw.githubusercontent.com/thanhtruonghoang/mote_dulichquangbinh/main/bai-dang/2026-12-28-thang-12-di-bien-nhat-le-hay-vao/slide-01.png",
     "sheet_updated": true,
-    "published_at": "2026-12-26T04:17:33.923164+00:00"
+    "published_at": "2026-12-28T04:36:07.450272+00:00"
   }
 }
