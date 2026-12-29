@@ -1,7 +1,22 @@
 {
-  "status": "idle",
-  "post_dir": null,
+  "status": "pending",
+  "post_dir": "bai-dang/2026-12-29-kinh-nghiem-tu-lai-xe-quang-binh-thang",
+  "caption_file": "caption.md",
+  "slides": [
+    "slide-01.png",
+    "slide-02.png",
+    "slide-03.png"
+  ],
+  "sent_at": "2026-12-29T02:29:56.190179+00:00",
+  "sent_at_epoch": 1798511396,
+  "min_update_id": 583044573,
   "last_processed_update_id": 583044573,
+  "telegram_media_message_ids": [
+    67,
+    68,
+    69
+  ],
+  "telegram_caption_message_id": 71,
   "last_published": {
     "post_dir": "bai-dang/2026-12-28-thang-12-di-bien-nhat-le-hay-vao",
     "title": "THỜI TIẾT THÁNG 12 SE LẠNH: ĐI DẠO BIỂN NHẬT LỆ HAY VÀO PHỐ ĐỒNG HỚI CHƠI?",
