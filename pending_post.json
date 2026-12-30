@@ -1,29 +1,14 @@
 {
-  "status": "pending",
-  "post_dir": "bai-dang/2026-12-30-nhom-ban-tu-lai-xe-chon-gi",
-  "caption_file": "caption.md",
-  "slides": [
-    "slide-01.png",
-    "slide-02.png",
-    "slide-03.png"
-  ],
-  "sent_at": "2026-12-30T01:37:45.098084+00:00",
-  "sent_at_epoch": 1798594665,
-  "min_update_id": 583044574,
-  "last_processed_update_id": 583044574,
-  "telegram_media_message_ids": [
-    73,
-    74,
-    75
-  ],
-  "telegram_caption_message_id": 77,
+  "status": "idle",
+  "post_dir": null,
+  "last_processed_update_id": 583044575,
   "last_published": {
-    "post_dir": "bai-dang/2026-12-28-thang-12-di-bien-nhat-le-hay-vao",
-    "title": "THỜI TIẾT THÁNG 12 SE LẠNH: ĐI DẠO BIỂN NHẬT LỆ HAY VÀO PHỐ ĐỒNG HỚI CHƠI?",
+    "post_dir": "bai-dang/2026-12-30-nhom-ban-tu-lai-xe-chon-gi",
+    "title": "NHÓM BẠN TỰ LÁI XE QUẢNG BÌNH: NÊN CHỌN ĐỒI CÁT HAY VÀO HANG ĐỘNG?",
     "via": "make_webhook",
     "slides_count": 3,
-    "image_url": "https://raw.githubusercontent.com/thanhtruonghoang/mote_dulichquangbinh/main/bai-dang/2026-12-28-thang-12-di-bien-nhat-le-hay-vao/slide-01.png",
+    "image_url": "https://raw.githubusercontent.com/thanhtruonghoang/mote_dulichquangbinh/main/bai-dang/2026-12-30-nhom-ban-tu-lai-xe-chon-gi/slide-01.png",
     "sheet_updated": true,
-    "published_at": "2026-12-28T04:36:07.450272+00:00"
+    "published_at": "2026-12-30T04:26:49.734273+00:00"
   }
 }
