@@ -1,29 +1,14 @@
 {
-  "status": "pending",
-  "post_dir": "bai-dang/2026-12-31-kinh-nghiem-sam-do-va-lich-trinh-thang",
-  "caption_file": "caption.md",
-  "slides": [
-    "slide-01.png",
-    "slide-02.png",
-    "slide-03.png"
-  ],
-  "sent_at": "2026-12-31T01:32:51.804828+00:00",
-  "sent_at_epoch": 1798680771,
-  "min_update_id": 583044575,
-  "last_processed_update_id": 583044575,
-  "telegram_media_message_ids": [
-    80,
-    81,
-    82
-  ],
-  "telegram_caption_message_id": 84,
+  "status": "idle",
+  "post_dir": null,
+  "last_processed_update_id": 583044578,
   "last_published": {
-    "post_dir": "bai-dang/2026-12-30-nhom-ban-tu-lai-xe-chon-gi",
-    "title": "NHÓM BẠN TỰ LÁI XE QUẢNG BÌNH: NÊN CHỌN ĐỒI CÁT HAY VÀO HANG ĐỘNG?",
+    "post_dir": "bai-dang/2026-12-31-kinh-nghiem-sam-do-va-lich-trinh-thang",
+    "title": "THỜI TIẾT THÁNG 12 LẠNH VÀ GIÓ: KINH NGHIỆM LÊN ĐỒ VÀ XẾP LỊCH TRÌNH TẠI QUẢNG BÌNH",
     "via": "make_webhook",
     "slides_count": 3,
-    "image_url": "https://raw.githubusercontent.com/thanhtruonghoang/mote_dulichquangbinh/main/bai-dang/2026-12-30-nhom-ban-tu-lai-xe-chon-gi/slide-01.png",
+    "image_url": "https://raw.githubusercontent.com/thanhtruonghoang/mote_dulichquangbinh/main/bai-dang/2026-12-31-kinh-nghiem-sam-do-va-lich-trinh-thang/slide-01.png",
     "sheet_updated": true,
-    "published_at": "2026-12-30T04:26:49.734273+00:00"
+    "published_at": "2026-12-31T04:26:49.080001+00:00"
   }
 }
