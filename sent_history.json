@@ -8,7 +8,8 @@
     "bai-dang/2026-12-27-thang-12-di-quang-binh-nen-di-hang",
     "bai-dang/2026-12-28-thang-12-di-bien-nhat-le-hay-vao",
     "bai-dang/2026-12-29-kinh-nghiem-tu-lai-xe-quang-binh-thang",
-    "bai-dang/2026-12-30-nhom-ban-tu-lai-xe-chon-gi"
+    "bai-dang/2026-12-30-nhom-ban-tu-lai-xe-chon-gi",
+    "bai-dang/2026-12-31-kinh-nghiem-sam-do-va-lich-trinh-thang"
   ],
   "entries": [
     {
@@ -54,6 +55,11 @@
     {
       "post_dir": "bai-dang/2026-12-30-nhom-ban-tu-lai-xe-chon-gi",
       "recorded_at": "2026-12-30T01:37:45.098084+00:00",
+      "reason": "sent_to_telegram"
+    },
+    {
+      "post_dir": "bai-dang/2026-12-31-kinh-nghiem-sam-do-va-lich-trinh-thang",
+      "recorded_at": "2026-12-31T01:32:51.804828+00:00",
       "reason": "sent_to_telegram"
     }
   ]

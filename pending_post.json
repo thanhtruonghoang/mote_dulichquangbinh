@@ -1,7 +1,22 @@
 {
-  "status": "idle",
-  "post_dir": null,
+  "status": "pending",
+  "post_dir": "bai-dang/2026-12-31-kinh-nghiem-sam-do-va-lich-trinh-thang",
+  "caption_file": "caption.md",
+  "slides": [
+    "slide-01.png",
+    "slide-02.png",
+    "slide-03.png"
+  ],
+  "sent_at": "2026-12-31T01:32:51.804828+00:00",
+  "sent_at_epoch": 1798680771,
+  "min_update_id": 583044575,
   "last_processed_update_id": 583044575,
+  "telegram_media_message_ids": [
+    80,
+    81,
+    82
+  ],
+  "telegram_caption_message_id": 84,
   "last_published": {
     "post_dir": "bai-dang/2026-12-30-nhom-ban-tu-lai-xe-chon-gi",
     "title": "NHÓM BẠN TỰ LÁI XE QUẢNG BÌNH: NÊN CHỌN ĐỒI CÁT HAY VÀO HANG ĐỘNG?",
