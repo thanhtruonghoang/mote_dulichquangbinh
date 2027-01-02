@@ -1,22 +1,22 @@
 {
   "status": "pending",
-  "post_dir": "bai-dang/2027-01-01-01-01-2027-mo-dau-nam-moi-quang",
+  "post_dir": "bai-dang/2027-01-02-thang-1-gia-dinh-nhom-ban-lai-xe",
   "caption_file": "caption.md",
   "slides": [
     "slide-01.png",
     "slide-02.png",
     "slide-03.png"
   ],
-  "sent_at": "2027-01-01T01:43:00.752080+00:00",
-  "sent_at_epoch": 1798767780,
-  "min_update_id": 583044578,
-  "last_processed_update_id": 583044578,
+  "sent_at": "2027-01-02T06:56:24.081998+00:00",
+  "sent_at_epoch": 1798872984,
+  "min_update_id": 583044579,
+  "last_processed_update_id": 583044579,
   "telegram_media_message_ids": [
-    89,
-    90,
-    91
+    95,
+    96,
+    97
   ],
-  "telegram_caption_message_id": 93,
+  "telegram_caption_message_id": 99,
   "last_published": {
     "post_dir": "bai-dang/2026-12-31-kinh-nghiem-sam-do-va-lich-trinh-thang",
     "title": "THỜI TIẾT THÁNG 12 LẠNH VÀ GIÓ: KINH NGHIỆM LÊN ĐỒ VÀ XẾP LỊCH TRÌNH TẠI QUẢNG BÌNH",
